@@ -8,15 +8,14 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { motion, AnimatePresence } from "motion/react";
 import confetti from 'canvas-confetti';
 import { 
-  BookOpen, 
+  Home,
+  ArrowLeft,
   ChevronRight, 
-  CheckCircle2, 
-  XCircle, 
   RotateCcw, 
   Trophy,
-  ArrowLeft,
   Sparkles,
-  Loader2
+  Loader2,
+  Volume2
 } from 'lucide-react';
 
 // --- Types ---
@@ -37,33 +36,36 @@ interface QuizState {
   currentIndex: number;
   score: number;
   isFinished: boolean;
-  userAnswers: (string | null)[];
+  results: (boolean | null)[];
 }
 
 // --- Constants ---
 
 const PRIMARY_LEVELS: Level[] = [1, 2, 3, 4, 5, 6];
 
-const GRAMMAR_TOPICS = [
-  "Subject-Verb Agreement",
-  "Tenses (Present, Past, Future)",
-  "Pronouns",
-  "Prepositions",
-  "Conjunctions",
-  "Adjectives & Adverbs",
-  "Countable & Uncountable Nouns",
-  "Articles (A, An, The)"
-];
-
 // --- AI Service ---
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
 
-async function generateQuestions(level: Level, topic?: string): Promise<Question[]> {
-  const prompt = `Generate 50 multiple-choice grammar questions for a Singapore Primary ${level} student. 
-  ${topic ? `Focus on the topic: ${topic}.` : "Cover various grammar topics suitable for this level."}
-  The questions should follow the Singapore MOE English syllabus style.
-  Include a clear explanation for each answer.
+async function generateBatch(level: Level, count: number, difficulty: string): Promise<Question[]> {
+  const prompt = `Generate ${count} ${difficulty} multiple-choice grammar questions for a Singapore Primary ${level} student.
+  The questions must strictly follow the Singapore MOE English Paper 2 (Grammar MCQ) format.
+  
+  Difficulty Level: ${difficulty}
+  - If "Foundational": Focus on basic rules and common usage.
+  - If "Intermediate": Introduce more complex structures and common pitfalls.
+  - If "Advanced": Target high-difficulty areas, specifically PSLE (Primary School Leaving Examination) standard.
+  - If "Challenge": Target the most tricky, exam-level questions with subtle distinctions.
+
+  Focus on areas like:
+  - Subject-Verb Agreement
+  - Tenses (including Perfect Tenses)
+  - Relative Pronouns
+  - Phrasal Verbs
+  - Synthesis & Transformation related grammar
+  - Prepositions and conjunctions
+  
+  Include a clear, pedagogical explanation for each answer.
   Return the result as a JSON array of objects with fields: text, options (array of 4 strings), correctAnswer (must be one of the options), explanation, and topic.`;
 
   try {
@@ -93,10 +95,34 @@ async function generateQuestions(level: Level, topic?: string): Promise<Question
     });
 
     const data = JSON.parse(response.text || "[]");
-    return data.map((q: any, index: number) => ({
+    return data;
+  } catch (error) {
+    console.error("Error generating batch:", error);
+    return [];
+  }
+}
+
+async function generateQuestions(level: Level): Promise<Question[]> {
+  // Parallelize generation into 5 batches of 10 questions with increasing difficulty
+  const batchSize = 10;
+  const difficulties = [
+    "Foundational (Easy)",
+    "Intermediate (Medium)",
+    "Advanced (Hard)",
+    "PSLE Standard (Very Hard)",
+    "PSLE Mastery (Challenge)"
+  ];
+  
+  try {
+    const batchPromises = difficulties.map(diff => generateBatch(level, batchSize, diff));
+    const results = await Promise.all(batchPromises);
+    
+    const allQuestions = results.flat().map((q: any, index: number) => ({
       ...q,
       id: `q-${Date.now()}-${index}`
     }));
+
+    return allQuestions;
   } catch (error) {
     console.error("Error generating questions:", error);
     return [];
@@ -113,48 +139,34 @@ export default function App() {
   const [showExplanation, setShowExplanation] = useState(false);
   const [isShaking, setIsShaking] = useState(false);
 
-  // --- Sound Effects ---
+  // --- Feedback ---
+  const speak = (text: string) => {
+    const msg = new SpeechSynthesisUtterance();
+    msg.text = text;
+    msg.lang = 'en-US';
+    window.speechSynthesis.speak(msg);
+  };
+
   const playSound = (type: 'correct' | 'wrong') => {
-    // Clapping for correct, Error/Thud for wrong
     const correctSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2013/2013-preview.mp3');
     const wrongSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2571/2571-preview.mp3');
     
-    // Encouraging voices (using public assets or similar)
-    const encouragementSounds = [
-      'https://assets.mixkit.co/active_storage/sfx/2013/2013-preview.mp3', // Clapping
-      'https://assets.mixkit.co/active_storage/sfx/1435/1435-preview.mp3', // Success chime
-    ];
-    
     if (type === 'correct') {
-      correctSound.play().catch(e => console.log("Audio play blocked", e));
-      // Randomly play an additional success chime
-      if (Math.random() > 0.5) {
-        new Audio(encouragementSounds[1]).play().catch(() => {});
-      }
+      correctSound.play().catch(() => {});
+      speak("Correct! Well done!");
     } else {
-      wrongSound.play().catch(e => console.log("Audio play blocked", e));
+      wrongSound.play().catch(() => {});
+      speak("Oh no, try again next time.");
     }
   };
 
   const triggerConfetti = () => {
-    const duration = 3 * 1000;
-    const animationEnd = Date.now() + duration;
-    const defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 0 };
-
-    const randomInRange = (min: number, max: number) => Math.random() * (max - min) + min;
-
-    const interval: any = setInterval(function() {
-      const timeLeft = animationEnd - Date.now();
-
-      if (timeLeft <= 0) {
-        return clearInterval(interval);
-      }
-
-      const particleCount = 50 * (timeLeft / duration);
-      // since particles fall down, start a bit higher than random
-      confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 } });
-      confetti({ ...defaults, particleCount, origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 } });
-    }, 250);
+    confetti({
+      particleCount: 150,
+      spread: 70,
+      origin: { y: 0.6 },
+      colors: ['#FF69B4', '#FFB6C1', '#1E90FF', '#3CB371', '#FFD700']
+    });
   };
 
   const startQuiz = useCallback(async (level: Level) => {
@@ -166,7 +178,7 @@ export default function App() {
       currentIndex: 0,
       score: 0,
       isFinished: false,
-      userAnswers: new Array(questions.length).fill(null)
+      results: new Array(questions.length).fill(null)
     });
     setLoading(false);
   }, []);
@@ -177,8 +189,19 @@ export default function App() {
     setShowExplanation(true);
 
     const isCorrect = option === quiz.questions[quiz.currentIndex].correctAnswer;
+    
+    setQuiz(prev => {
+      if (!prev) return null;
+      const newResults = [...prev.results];
+      newResults[prev.currentIndex] = isCorrect;
+      return {
+        ...prev,
+        score: isCorrect ? prev.score + 1 : prev.score,
+        results: newResults
+      };
+    });
+
     if (isCorrect) {
-      setQuiz(prev => prev ? { ...prev, score: prev.score + 1 } : null);
       playSound('correct');
       triggerConfetti();
     } else {
@@ -197,6 +220,8 @@ export default function App() {
       setQuiz(prev => prev ? { ...prev, currentIndex: prev.currentIndex + 1 } : null);
     } else {
       setQuiz(prev => prev ? { ...prev, isFinished: true } : null);
+      triggerConfetti();
+      speak(`Great job! You finished the quest with a score of ${quiz.score + (selectedOption === quiz.questions[quiz.currentIndex].correctAnswer ? 1 : 0)} out of ${quiz.questions.length}`);
     }
   };
 
@@ -207,63 +232,57 @@ export default function App() {
     setSelectedOption(null);
   };
 
-  return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans selection:bg-indigo-100">
-      {/* Header */}
-      <header className="max-w-4xl mx-auto px-6 py-8 flex items-center justify-between">
-        <div className="flex items-center gap-3 cursor-pointer" onClick={reset}>
-          <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-200">
-            <BookOpen className="text-white w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-800">Grammar Quest</h1>
-        </div>
-        {selectedLevel && (
-          <div className="px-4 py-1.5 bg-white border border-slate-200 rounded-full text-sm font-medium text-slate-600 shadow-sm">
-            Primary {selectedLevel}
-          </div>
-        )}
-      </header>
+  const optionColors = [
+    "bg-[#FF7F50] shadow-[#E67348]", // Coral
+    "bg-[#9370DB] shadow-[#8465C5]", // Purple
+    "bg-[#3CB371] shadow-[#36A165]", // Green
+    "bg-[#1E90FF] shadow-[#1B82E6]"  // Blue
+  ];
 
-      <main className="max-w-2xl mx-auto px-6 pb-20">
+  return (
+    <div className="min-h-screen bg-[#FFF0F5] font-['Comic_Sans_MS','Chalkboard_SE',cursive,sans-serif] flex items-center justify-center p-4">
+      <div className="bg-white w-full max-w-[700px] p-8 md:p-12 rounded-[40px] border-[10px] border-[#FF69B4] shadow-[0_20px_0_#FFB6C1] text-center relative overflow-hidden">
+        
         <AnimatePresence mode="wait">
           {!selectedLevel ? (
             <motion.div
               key="landing"
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
               className="space-y-8"
             >
-              <div className="text-center space-y-4">
-                <h2 className="text-4xl font-extrabold text-slate-900 tracking-tight">
-                  Master English Grammar
-                </h2>
-                <p className="text-slate-500 text-lg max-w-md mx-auto leading-relaxed">
-                  Personalized training for Singapore primary students. Choose your level to begin your journey.
-                </p>
+              <div className="space-y-2">
+                <h1 className="text-[#FF69B4] text-5xl md:text-6xl font-bold drop-shadow-[3px_3px_0_#FFB6C1] mb-2">
+                  🏆 PSLE Mastery
+                </h1>
+                <p className="text-[#FF69B4] text-2xl font-bold opacity-80 italic">Grammar Quest SG</p>
               </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                {PRIMARY_LEVELS.map((level) => (
+              <p className="text-slate-400 text-xl font-bold">Targeting Exam-Level Excellence!</p>
+              
+              <div className="grid grid-cols-2 gap-6 mt-8">
+                {PRIMARY_LEVELS.map((level, idx) => (
                   <button
                     key={level}
                     onClick={() => startQuiz(level)}
-                    className="group relative bg-white p-6 rounded-2xl border border-slate-200 shadow-sm hover:shadow-md hover:border-indigo-300 transition-all text-center overflow-hidden"
+                    className={`
+                      p-6 text-3xl font-bold text-white rounded-[25px] shadow-[0_10px_0_rgba(0,0,0,0.1)]
+                      active:translate-y-1 active:shadow-[0_5px_0_rgba(0,0,0,0.1)] transition-all
+                      ${idx === 0 ? 'bg-[#FF7F50]' : ''}
+                      ${idx === 1 ? 'bg-[#FFD700] !text-[#8B4513]' : ''}
+                      ${idx === 2 ? 'bg-[#3CB371]' : ''}
+                      ${idx === 3 ? 'bg-[#1E90FF]' : ''}
+                      ${idx === 4 ? 'bg-[#9370DB]' : ''}
+                      ${idx === 5 ? 'bg-[#FF1493]' : ''}
+                    `}
                   >
-                    <div className="absolute top-0 right-0 p-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <ChevronRight className="w-4 h-4 text-indigo-500" />
-                    </div>
-                    <span className="block text-3xl font-bold text-slate-800 mb-1">P{level}</span>
-                    <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Primary {level}</span>
+                    P{level}
                   </button>
                 ))}
               </div>
-              
-              <div className="pt-8 flex justify-center">
-                <div className="flex items-center gap-2 text-slate-400 text-sm">
-                  <Sparkles className="w-4 h-4 text-amber-400" />
-                  <span>Powered by Gemini AI for dynamic learning</span>
-                </div>
+              <div className="pt-4 flex justify-center items-center gap-2 text-[#FF69B4] font-bold">
+                <Sparkles className="w-5 h-5" />
+                <span>50 Questions per Level!</span>
               </div>
             </motion.div>
           ) : loading ? (
@@ -272,174 +291,218 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="flex flex-col items-center justify-center py-20 space-y-6"
+              className="py-10 space-y-6"
             >
-              <div className="relative">
-                <Loader2 className="w-12 h-12 text-indigo-600 animate-spin" />
-                <div className="absolute inset-0 blur-xl bg-indigo-400/20 animate-pulse" />
+              <div className="flex justify-start">
+                <button 
+                  onClick={reset}
+                  className="flex items-center gap-2 text-[#FF69B4] font-bold hover:scale-105 transition-transform"
+                >
+                  <ArrowLeft className="w-6 h-6" />
+                  <span>Back</span>
+                </button>
               </div>
-              <div className="text-center">
-                <p className="text-slate-600 font-medium">Preparing your quest...</p>
-                <p className="text-slate-400 text-sm">Generating MOE-aligned questions</p>
+              <Loader2 className="w-16 h-16 text-[#FF69B4] animate-spin mx-auto" />
+              <div className="space-y-2">
+                <p className="text-2xl font-bold text-[#FF69B4]">Simulating PSLE Exam...</p>
+                <p className="text-slate-400 font-bold">Generating 50 High-Difficulty Questions</p>
               </div>
             </motion.div>
           ) : quiz?.isFinished ? (
             <motion.div
               key="result"
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="bg-white p-10 rounded-3xl border border-slate-200 shadow-xl text-center space-y-8"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="space-y-8"
             >
-              <div className="w-20 h-20 bg-amber-100 rounded-full flex items-center justify-center mx-auto">
-                <Trophy className="w-10 h-10 text-amber-500" />
-              </div>
-              <div className="space-y-2">
-                <h2 className="text-3xl font-bold text-slate-900">Quest Complete!</h2>
-                <p className="text-slate-500">You've finished the Primary {selectedLevel} grammar set.</p>
-              </div>
-              
-              <div className="flex justify-center gap-8 py-4">
-                <div className="text-center">
-                  <span className="block text-4xl font-black text-indigo-600">{quiz.score}</span>
-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">Correct</span>
+              <h1 className="text-[#FF69B4] text-5xl font-bold drop-shadow-[3px_3px_0_#FFB6C1]">🎉 Finished!</h1>
+              <div className="py-8 space-y-6">
+                <Trophy className="w-24 h-24 text-amber-400 mx-auto mb-4 drop-shadow-lg" />
+                <p className="text-4xl font-bold text-slate-700">
+                  You got {quiz.score} / {quiz.questions.length}!
+                </p>
+                
+                <div className="grid grid-cols-1 gap-2 max-w-sm mx-auto text-left">
+                  {[
+                    { label: "Foundational", range: [0, 10] },
+                    { label: "Intermediate", range: [10, 20] },
+                    { label: "Advanced", range: [20, 30] },
+                    { label: "PSLE Standard", range: [30, 40] },
+                    { label: "PSLE Mastery", range: [40, 50] }
+                  ].map(s => {
+                    const sectionResults = quiz.results.slice(s.range[0], s.range[1]);
+                    const correct = sectionResults.filter(r => r === true).length;
+                    const total = sectionResults.length;
+                    const percentage = Math.round((correct / total) * 100);
+                    
+                    return (
+                      <div key={s.label} className="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-100">
+                        <span className="font-bold text-slate-600">{s.label}</span>
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-bold text-slate-400">{correct}/{total}</span>
+                          <span className={`text-sm font-bold px-2 py-1 rounded-lg ${percentage >= 80 ? 'bg-green-100 text-green-600' : percentage >= 50 ? 'bg-yellow-100 text-yellow-600' : 'bg-red-100 text-red-600'}`}>
+                            {percentage}%
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className="w-px bg-slate-100" />
-                <div className="text-center">
-                  <span className="block text-4xl font-black text-slate-300">{quiz.questions.length}</span>
-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">Total</span>
-                </div>
               </div>
-
-              <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-4">
                 <button
-                  onClick={() => startQuiz(selectedLevel)}
-                  className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold shadow-lg shadow-indigo-200 hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2"
+                  onClick={() => startQuiz(selectedLevel!)}
+                  className="bg-[#FF69B4] text-white px-12 py-5 text-2xl font-bold rounded-full shadow-[0_10px_0_#D14D91] active:translate-y-1 active:shadow-[0_5px_0_#D14D91] transition-all flex items-center justify-center gap-3 mx-auto"
                 >
-                  <RotateCcw className="w-5 h-5" />
-                  Try Another Set
+                  <RotateCcw className="w-8 h-8" />
+                  Try Again
                 </button>
                 <button
                   onClick={reset}
-                  className="w-full py-4 bg-white text-slate-600 border border-slate-200 rounded-xl font-bold hover:bg-slate-50 transition-colors flex items-center justify-center gap-2"
+                  className="bg-white text-[#FF69B4] border-4 border-[#FF69B4] px-12 py-5 text-2xl font-bold rounded-full shadow-[0_10px_0_#FFB6C1] active:translate-y-1 active:shadow-[0_5px_0_#FFB6C1] transition-all flex items-center justify-center gap-3 mx-auto"
                 >
-                  <ArrowLeft className="w-5 h-5" />
-                  Back to Levels
+                  <Home className="w-8 h-8" />
+                  Back to Home
                 </button>
               </div>
             </motion.div>
           ) : quiz ? (
             <motion.div
               key="quiz"
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
+              animate={isShaking ? { x: [-15, 15, -15, 15, 0] } : { x: 0 }}
+              transition={{ duration: 0.4 }}
               className="space-y-8"
             >
-              {/* Progress Bar */}
-              <div className="space-y-2">
-                <div className="flex justify-between text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  <span>Question {quiz.currentIndex + 1} of {quiz.questions.length}</span>
-                  <span>{Math.round(((quiz.currentIndex + 1) / quiz.questions.length) * 100)}%</span>
+              <div className="flex justify-between items-center mb-4">
+                <div className="flex gap-4">
+                  <button 
+                    onClick={reset} 
+                    className="flex items-center gap-2 bg-[#FFF0F5] px-4 py-2 rounded-2xl text-[#FF69B4] font-bold hover:scale-105 transition-transform"
+                    title="Back to Levels"
+                  >
+                    <ArrowLeft className="w-6 h-6" />
+                    <span>Back</span>
+                  </button>
+                  <button 
+                    onClick={reset} 
+                    className="flex items-center gap-2 bg-[#FFF0F5] px-4 py-2 rounded-2xl text-[#FF69B4] font-bold hover:scale-105 transition-transform"
+                    title="Home"
+                  >
+                    <Home className="w-6 h-6" />
+                    <span>Home</span>
+                  </button>
                 </div>
+                <div className="bg-[#FFF0F5] px-6 py-2 rounded-full text-[#FF69B4] font-bold text-xl">
+                  Primary {selectedLevel}
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div className="flex justify-between items-center text-sm font-bold text-[#FFB6C1] uppercase tracking-widest">
+                  <div className="flex flex-col items-start">
+                    <span>Question {quiz.currentIndex + 1} / {quiz.questions.length}</span>
+                    <span className="text-[10px] text-slate-400 mt-1">
+                      Difficulty: {
+                        quiz.currentIndex < 10 ? "Foundational" :
+                        quiz.currentIndex < 20 ? "Intermediate" :
+                        quiz.currentIndex < 30 ? "Advanced" :
+                        quiz.currentIndex < 40 ? "PSLE Standard" : "PSLE Mastery"
+                      }
+                    </span>
+                  </div>
+                  <div className="flex flex-col items-end">
+                    <span>Score: {quiz.score}</span>
+                    <span className="text-[10px] text-slate-400 mt-1">Accuracy: {Math.round((quiz.score / (quiz.results.filter(r => r !== null).length || 1)) * 100)}%</span>
+                  </div>
+                </div>
+                
+                {/* Visual Progress Tracker (50 Dots) */}
+                <div className="flex flex-wrap gap-1 justify-center">
+                  {quiz.results.map((res, i) => {
+                    const isCurrent = i === quiz.currentIndex;
+                    let dotClass = "bg-slate-200";
+                    if (res === true) dotClass = "bg-[#3CB371]";
+                    else if (res === false) dotClass = "bg-[#FF4500]";
+                    else if (isCurrent) dotClass = "bg-[#FF69B4] animate-pulse scale-125 ring-2 ring-[#FFB6C1]";
+
+                    return (
+                      <div 
+                        key={i} 
+                        className={`w-2.5 h-2.5 rounded-full transition-all duration-300 ${dotClass}`}
+                        title={`Question ${i + 1}`}
+                      />
+                    );
+                  })}
+                </div>
+
                 <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
                   <motion.div 
-                    className="h-full bg-indigo-600"
+                    className="h-full bg-[#FF69B4]"
                     initial={{ width: 0 }}
                     animate={{ width: `${((quiz.currentIndex + 1) / quiz.questions.length) * 100}%` }}
                   />
                 </div>
               </div>
 
-              {/* Question Card */}
-              <motion.div 
-                animate={isShaking ? { x: [-10, 10, -10, 10, 0] } : { x: 0 }}
-                transition={{ duration: 0.4 }}
-                className="bg-white p-8 rounded-3xl border border-slate-200 shadow-sm space-y-8"
-              >
-                <div className="space-y-4">
-                  <span className="inline-block px-3 py-1 bg-indigo-50 text-indigo-600 text-xs font-bold rounded-full uppercase tracking-wider">
-                    {quiz.questions[quiz.currentIndex].topic}
-                  </span>
-                  <h3 className="text-2xl font-bold text-slate-800 leading-tight">
-                    {quiz.questions[quiz.currentIndex].text}
-                  </h3>
-                </div>
+              <h2 className="text-3xl md:text-4xl font-bold text-slate-800 leading-tight min-h-[120px] flex items-center justify-center">
+                {quiz.questions[quiz.currentIndex].text}
+              </h2>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {quiz.questions[quiz.currentIndex].options.map((option, index) => {
-                    const isCorrect = option === quiz.questions[quiz.currentIndex].correctAnswer;
-                    const isSelected = option === selectedOption;
-                    
-                    const optionColors = [
-                      "bg-blue-50/50 border-blue-100 text-blue-700 hover:border-blue-300 hover:bg-blue-50",
-                      "bg-purple-50/50 border-purple-100 text-purple-700 hover:border-purple-300 hover:bg-purple-50",
-                      "bg-teal-50/50 border-teal-100 text-teal-700 hover:border-teal-300 hover:bg-teal-50",
-                      "bg-amber-50/50 border-amber-100 text-amber-700 hover:border-amber-300 hover:bg-amber-50"
-                    ];
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {quiz.questions[quiz.currentIndex].options.map((option, idx) => {
+                  const isCorrect = option === quiz.questions[quiz.currentIndex].correctAnswer;
+                  const isSelected = option === selectedOption;
+                  
+                  let stateClass = "";
+                  if (showExplanation) {
+                    if (isCorrect) stateClass = "!bg-[#3CB371] !shadow-[#36A165] scale-105 z-10";
+                    else if (isSelected) stateClass = "!bg-[#FF4500] !shadow-[#D13900] opacity-50";
+                    else stateClass = "opacity-30 grayscale";
+                  }
 
-                    let buttonClass = "w-full p-5 rounded-2xl border-2 text-left transition-all flex items-center justify-between group ";
-                    
-                    if (!showExplanation) {
-                      buttonClass += optionColors[index % 4] + " font-medium";
-                    } else if (isCorrect) {
-                      buttonClass += "border-emerald-500 bg-emerald-50 text-emerald-700 font-bold";
-                    } else if (isSelected && !isCorrect) {
-                      buttonClass += "border-rose-500 bg-rose-50 text-rose-700 font-bold";
-                    } else {
-                      buttonClass += "border-slate-100 text-slate-300 opacity-50";
-                    }
-
-                    return (
-                      <button
-                        key={option}
-                        disabled={showExplanation}
-                        onClick={() => handleAnswer(option)}
-                        className={buttonClass}
-                      >
-                        <span>{option}</span>
-                        {showExplanation && isCorrect && <CheckCircle2 className="w-5 h-5 text-emerald-500" />}
-                        {showExplanation && isSelected && !isCorrect && <XCircle className="w-5 h-5 text-rose-500" />}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <AnimatePresence>
-                  {showExplanation && (
-                    <motion.div
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      className="pt-6 border-t border-slate-100 space-y-4"
+                  return (
+                    <button
+                      key={option}
+                      disabled={showExplanation}
+                      onClick={() => handleAnswer(option)}
+                      className={`
+                        p-6 text-2xl font-bold text-white rounded-[20px] shadow-[0_8px_0_rgba(0,0,0,0.1)]
+                        transition-all active:translate-y-1 active:shadow-[0_4px_0_rgba(0,0,0,0.1)]
+                        ${optionColors[idx % 4]} ${stateClass}
+                      `}
                     >
-                      <div className="p-4 bg-slate-50 rounded-2xl">
-                        <p className="text-sm text-slate-600 leading-relaxed">
-                          <span className="font-bold text-slate-800 block mb-1">Explanation:</span>
-                          {quiz.questions[quiz.currentIndex].explanation}
-                        </p>
-                      </div>
-                      <button
-                        onClick={nextQuestion}
-                        className="w-full py-4 bg-slate-900 text-white rounded-xl font-bold hover:bg-slate-800 transition-colors flex items-center justify-center gap-2"
-                      >
-                        {quiz.currentIndex < quiz.questions.length - 1 ? "Next Question" : "Finish Quest"}
-                        <ChevronRight className="w-5 h-5" />
-                      </button>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </motion.div>
+                      {option}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <AnimatePresence>
+                {showExplanation && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="space-y-6"
+                  >
+                    <div className="text-2xl font-bold" style={{ color: selectedOption === quiz.questions[quiz.currentIndex].correctAnswer ? '#3CB371' : '#FF4500' }}>
+                      {selectedOption === quiz.questions[quiz.currentIndex].correctAnswer ? "✅ Correct! Well done!" : `❌ Oops! The answer is: ${quiz.questions[quiz.currentIndex].correctAnswer}`}
+                    </div>
+                    <div className="p-6 bg-slate-50 rounded-3xl text-lg text-slate-600 font-bold leading-relaxed border-2 border-slate-100">
+                      {quiz.questions[quiz.currentIndex].explanation}
+                    </div>
+                    <button
+                      onClick={nextQuestion}
+                      className="bg-[#FF69B4] text-white px-10 py-4 text-2xl font-bold rounded-full shadow-[0_8px_0_#D14D91] active:translate-y-1 active:shadow-[0_4px_0_#D14D91] transition-all flex items-center justify-center gap-2 mx-auto"
+                    >
+                      {quiz.currentIndex < quiz.questions.length - 1 ? "Next Question ➔" : "Finish Quest ➔"}
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           ) : null}
         </AnimatePresence>
-      </main>
-
-      {/* Footer */}
-      <footer className="fixed bottom-0 left-0 right-0 bg-white/80 backdrop-blur-md border-t border-slate-100 py-4 px-6">
-        <div className="max-w-4xl mx-auto flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-          <span>© 2026 Grammar Quest SG</span>
-          <span>MOE Syllabus Aligned</span>
-        </div>
-      </footer>
+      </div>
     </div>
   );
 }
